@@ -48,8 +48,8 @@ const environmentReceiptFile = ".omo-senpi-qa-environment.json"
 // The isolation verdict combines protected snapshots with every observed nonvolatile change.
 // Bounded recursive observations remain explicit and never claim whole-home completeness.
 
-export function createSandbox() {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "omo-senpi-qa-")))
+export function createSandbox(parent = tmpdir()) {
+  const root = realpathSync.native(mkdtempSync(join(parent, "omo-senpi-qa-")))
   const cwd = join(root, "project")
   const agentDir = join(root, "agent")
   const xdgConfigHome = join(root, "xdg")

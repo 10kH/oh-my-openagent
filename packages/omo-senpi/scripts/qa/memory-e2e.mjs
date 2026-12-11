@@ -94,8 +94,8 @@ function runSenpi(sandbox, { prompt, env = {}, args = [], cwd }) {
   return { status: run.status, stdout: run.stdout ?? "", stderr: run.stderr ?? "" }
 }
 
-function scenarioSandbox() {
-  const sandbox = createSandbox()
+function scenarioSandbox(parent) {
+  const sandbox = createSandbox(parent)
   sandboxes.push(sandbox)
   seedSandbox(sandbox)
   mkdirSync(join(sandbox.agentDir, "sessions"), { recursive: true })
@@ -360,7 +360,8 @@ function memoryExecutions(stdout) {
 }
 
 async function scenario2() {
-  const sandbox = scenarioSandbox()
+  // The reflection child's private /tmp hides a shim created under the Linux default TMPDIR.
+  const sandbox = scenarioSandbox(process.platform === "linux" ? "/var/tmp" : undefined)
   writeOmoConfig(sandbox)
   const shimPath = join(sandbox.root, "senpi-shim")
   writeFileSync(shimPath, `#!/bin/sh\nexec ${JSON.stringify(senpiBin)} -e ${JSON.stringify(mockProviderEntry)} "$@"\n`)

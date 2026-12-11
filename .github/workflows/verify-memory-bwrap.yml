@@ -1,0 +1,61 @@
+name: Verify memory reflection under bubblewrap
+on:
+  push:
+    branches: [qa/16550-linux-bwrap]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BASE_SHA: 08021ec17b17d897d6fdd9d455c71685c7e9e000
+      TMPDIR: /tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Confirm base and isolation as the runner user
+        run: |
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test "$(id -u)" != 0
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+          marker=$(mktemp /tmp/omo-16550.XXXXXXXX)
+          echo "MARKER=$marker" >> "$GITHUB_ENV"
+          bwrap --ro-bind / / --dev-bind /dev /dev --tmpfs /tmp -- test ! -e "$marker"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Compare original and candidate in the same job
+        run: |
+          set -euo pipefail
+          dir=packages/omo-senpi/scripts/qa
+          export SENPI_BIN="$PWD/node_modules/.bin/senpi"
+          test -x "$SENPI_BIN"
+          for tree in "$BASE_SHA" HEAD; do
+            git restore --source="$tree" -- "$dir/drive.mjs" "$dir/memory-e2e.mjs"
+            # Identical observer in both runs: the scripted child's commit can only
+            # land if its /tmp does not contain the marker still visible to the parent.
+            test -f "$MARKER"
+            test "$(grep -Fc 'command: "git add system/facts.md && git commit' "$dir/memory-e2e.mjs")" = 1
+            sed -i "s|command: \"git add system/facts.md \&\& git commit|command: \"test ! -e '$MARKER' \&\& git add system/facts.md \&\& git commit|" "$dir/memory-e2e.mjs"
+            log="$RUNNER_TEMP/$tree.log"
+            rc=0
+            bun "$dir/memory-e2e.mjs" > "$log" 2>&1 || rc=$?
+            grep -E '^(PASS|FAIL) ' "$log" | cut -c1-600 || tail -c 1500 "$log"
+            test -f "$MARKER"
+            if [[ "$tree" != HEAD ]]; then
+              test "$rc" -ne 0
+              grep -E '^FAIL S2 outcome merged.*bwrap: execvp .*senpi-shim: No such file or directory' "$log"
+              ! grep -E '^FAIL ' "$log" | grep -v '^FAIL S2 ' || exit 1
+            else
+              test "$rc" -eq 0
+              grep -F 'PASS S2 dreamed fact merged into parent repo' "$log"
+            fi
+          done
